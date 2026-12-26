@@ -42,4 +42,6 @@ class GenerationRequest:
     seed: int = -1
     batch: int = 1
     media: list[MediaInput] = field(default_factory=list)
+    init_image: Path | None = None
+    mask_image: Path | None = None
     extra: dict[str, Any] = field(default_factory=dict)

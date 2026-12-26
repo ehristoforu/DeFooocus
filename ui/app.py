@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 
 from domain.presets import list_presets, load_preset
-from domain.request import GenerationRequest
+from domain.request import GenerationRequest, TaskMode
 from domain.styles import load_styles, style_names
 from engine.client import EngineClient
 from engine.process import EngineProcess, build_launch_config
@@ -81,6 +81,10 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
         batch,
         styles_selected,
         params_json,
+        input_image_path,
+        input_mask_path,
+        operation,
+        denoise,
         progress=gr.Progress(),
     ):
         if not prompt_value.strip():
@@ -99,10 +103,33 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
         except Exception as exc:
             yield f"Ошибка запуска движка: {exc}", []
             return
+        mode = TaskMode.TXT2IMG
+        init_path = None
+        mask_path = None
+        if operation == "Image to Image":
+            if not input_image_path:
+                yield "Загрузите входное изображение.", []
+                return
+            if template_value:
+                yield "Режим Input Image пока работает без Workflow-шаблона.", []
+                return
+            mode = TaskMode.IMG2IMG
+            init_path = Path(input_image_path)
+        elif operation == "Inpaint":
+            if not input_image_path or not input_mask_path:
+                yield "Загрузите изображение и маску.", []
+                return
+            if template_value:
+                yield "Режим Input Image пока работает без Workflow-шаблона.", []
+                return
+            mode = TaskMode.INPAINT
+            init_path = Path(input_image_path)
+            mask_path = Path(input_mask_path)
         request = GenerationRequest(
             prompt=prompt_value,
             negative_prompt=negative_value,
             styles=list(styles_selected or []),
+            mode=mode,
             template=template_value or None,
             template_params=params,
             model=model_value,
@@ -112,8 +139,11 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
             cfg=float(cfg),
             seed=int(seed),
             batch=int(batch),
+            denoise=float(denoise),
+            init_image=init_path,
+            mask_image=mask_path,
         )
-        resolved = service.resolve(request)
+        resolved = service.resolve(request, runtime.client)
         job = service.jobs.submit(resolved.graph, extra_data={"defooocus": {"prompt": resolved.prompt}})
         client = runtime.client
         assert client is not None
@@ -144,7 +174,21 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
                         stop_button = gr.Button("Stop", scale=1)
                     status = gr.Markdown("")
                 with gr.Tab("Input Image"):
-                    gr.Markdown("Upscale, Variation, Image Prompt, Inpaint и Outpaint появятся в следующих этапах.")
+                    input_image = gr.Image(label="Input Image", type="filepath")
+                    input_mask = gr.Image(label="Mask (white = area)", type="filepath")
+                    operation = gr.Radio(
+                        label="Mode",
+                        choices=["Off", "Image to Image", "Inpaint"],
+                        value="Off",
+                    )
+                    denoise_slider = gr.Slider(
+                        label="Denoise Strength",
+                        minimum=0.0,
+                        maximum=1.0,
+                        step=0.01,
+                        value=0.6,
+                    )
+                    gr.Markdown("Для Input Image выберите модель и размеры на вкладке Settings.")
                 with gr.Tab("Metadata"):
                     metadata_image = gr.Image(label="Image", type="filepath")
                     metadata_view = gr.JSON(label="Metadata")
@@ -208,7 +252,10 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
         )
         generate_button.click(
             run_generation,
-            [prompt, negative, template_dropdown, model_box, width_box, height_box, steps_box, cfg_box, seed_box, batch_box, style_box, params_box],
+            [
+                prompt, negative, template_dropdown, model_box, width_box, height_box, steps_box, cfg_box,
+                seed_box, batch_box, style_box, params_box, input_image, input_mask, operation, denoise_slider,
+            ],
             [status, gallery],
         )
         stop_button.click(lambda: runtime.client.interrupt() if runtime.client else None)

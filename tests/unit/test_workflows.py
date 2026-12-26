@@ -55,3 +55,18 @@ def test_build_checkpoint_graph():
     lora = next(node for node in graph.values() if node["class_type"] == "LoraLoader")
     assert lora["inputs"]["lora_name"] == "lora.safetensors"
     assert ksampler["inputs"]["model"] == [next(k for k, v in graph.items() if v is lora), 0]
+
+
+def test_img2img_graph():
+    graph = build_checkpoint_graph("m.safetensors", "cat", init_image="in.png", denoise=0.5)
+    classes = {node["class_type"] for node in graph.values()}
+    assert {"LoadImage", "ImageScale", "VAEEncode", "KSampler"} <= classes
+    ksampler = next(node for node in graph.values() if node["class_type"] == "KSampler")
+    assert ksampler["inputs"]["denoise"] == 0.5
+    assert "latent_image" in ksampler["inputs"]
+
+
+def test_inpaint_graph():
+    graph = build_checkpoint_graph("m.safetensors", "cat", init_image="in.png", mask_image="mask.png")
+    classes = {node["class_type"] for node in graph.values()}
+    assert {"LoadImage", "LoadImageMask", "MaskToImage", "ImageToMask", "VAEEncodeForInpaint"} <= classes

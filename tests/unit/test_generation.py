@@ -111,3 +111,31 @@ def test_generate_saves_png_with_metadata(tmp_path):
 
     meta = read_image_metadata(saved[0])
     assert "cat" in meta.prompt
+
+
+def test_resolve_img2img_uploads_image(tmp_path):
+    from domain.request import TaskMode
+    from services.jobs import JobService
+
+    class UploadClient(FakeClient):
+        def __init__(self):
+            super().__init__()
+            self.uploads = []
+
+        def upload_image(self, path, overwrite=True, image_type="input"):
+            self.uploads.append(str(path))
+            return {"name": "uploaded.png", "subfolder": "", "type": "input"}
+
+    paths = AppPaths(tmp_path)
+    paths.engine_dir = ROOT / "vendor" / "ComfyUI"
+    client = UploadClient()
+    service = GenerationService(paths, JobService(client))
+    image = tmp_path / "in.png"
+    image.write_bytes(b"x")
+    request = GenerationRequest(prompt="cat", model="m.safetensors", mode=TaskMode.IMG2IMG, init_image=image)
+    resolved = service.resolve(request, client)
+    classes = {node["class_type"] for node in resolved.graph.values()}
+    assert "LoadImage" in classes
+    assert client.uploads == [str(image)]
+    load = next(node for node in resolved.graph.values() if node["class_type"] == "LoadImage")
+    assert load["inputs"]["image"] == "uploaded.png"

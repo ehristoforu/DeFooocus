@@ -9,7 +9,7 @@ from typing import Callable
 
 from domain.metadata import ImageMetadata, attach_png_metadata
 from domain.presets import Preset, load_preset
-from domain.request import GenerationRequest
+from domain.request import GenerationRequest, TaskMode
 from domain.styles import apply_styles, expand_wildcards, load_styles, load_wildcards
 from engine.workflows.catalog import TemplateCatalog
 from engine.workflows.generic import build_checkpoint_graph
@@ -41,7 +41,7 @@ class GenerationService:
             self.catalog = TemplateCatalog.from_directory(self.paths.engine_dir / "blueprints")
         return self.catalog
 
-    def resolve(self, request: GenerationRequest) -> ResolvedGeneration:
+    def resolve(self, request: GenerationRequest, client=None) -> ResolvedGeneration:
         seed = request.seed if request.seed >= 0 else random.randint(0, 2**32 - 1)
         prompt, style_negative = apply_styles(request.prompt, request.styles, self.styles)
         prompt = expand_wildcards(prompt, self.wildcards, random.Random(seed))
@@ -77,6 +77,20 @@ class GenerationService:
             _apply_template_overrides(graph, request, seed)
             params = {"template": request.template, "prompt": prompt, "negative_prompt": negative, "seed": seed, **values}
         else:
+            init_name = request.extra.get("init_image_name")
+            mask_name = request.extra.get("mask_name")
+            if request.mode in (TaskMode.IMG2IMG, TaskMode.INPAINT):
+                if request.init_image is None and not init_name:
+                    raise ValueError("Input image is required for img2img/inpaint")
+                if not init_name:
+                    if client is None:
+                        raise ValueError("Engine client is required to upload input image")
+                    init_name = client.upload_image(request.init_image, image_type="input")["name"]
+                if request.mode == TaskMode.INPAINT:
+                    if request.mask_image is None and not mask_name:
+                        raise ValueError("Mask image is required for inpaint")
+                    if not mask_name:
+                        mask_name = client.upload_image(request.mask_image, image_type="input")["name"]
             graph = build_checkpoint_graph(
                 request.model or self.preset.model,
                 prompt,
@@ -91,6 +105,8 @@ class GenerationService:
                 batch=request.batch,
                 denoise=request.denoise,
                 loras=request.loras,
+                init_image=init_name,
+                mask_image=mask_name,
             )
             params = {
                 "prompt": prompt,
@@ -121,7 +137,7 @@ class GenerationService:
         )
 
     def generate(self, request: GenerationRequest, on_update: Callable[[Job], None] | None = None, timeout: float = 3600.0) -> tuple[Job, ResolvedGeneration]:
-        resolved = self.resolve(request)
+        resolved = self.resolve(request, self.jobs.client)
         job = self.jobs.submit(resolved.graph, extra_data={"defooocus": {"prompt": resolved.prompt, "seed": resolved.seed}})
         self.jobs.run(job, timeout=timeout, on_update=on_update)
         return job, resolved
