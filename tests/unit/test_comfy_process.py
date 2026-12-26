@@ -1,11 +1,11 @@
 from pathlib import Path
 
-from defooocus.engine.comfy.process import (
+from engine.comfy.process import (
     build_command,
     build_launch_config,
     write_extra_model_paths,
 )
-from defooocus.paths import AppPaths
+from paths import AppPaths
 
 
 def test_extra_model_paths_maps_all_model_folders(tmp_path):
@@ -47,3 +47,9 @@ def test_paths_discover_with_env(tmp_path, monkeypatch):
     assert paths.root == tmp_path.resolve()
     paths.ensure_runtime()
     assert (tmp_path / "runtime" / "comfyui").is_dir()
+
+
+def test_paths_discover_default_root(monkeypatch):
+    monkeypatch.delenv("DEFOOOCUS_ROOT", raising=False)
+    paths = AppPaths.discover()
+    assert (paths.root / "vendor" / "ComfyUI" / "main.py").exists()

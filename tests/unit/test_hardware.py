@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from defooocus import hardware
-from defooocus.hardware import (
+import hardware
+from hardware import (
     Backend,
     Device,
     Hardware,

@@ -5,8 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from defooocus.engine.comfy.client import ComfyClient, ComfyError
-from defooocus.engine.comfy.events import (
+from engine.comfy.client import ComfyClient, ComfyError
+from engine.comfy.events import (
     ExecutingEvent,
     PreviewImageEvent,
     ProgressEvent,
