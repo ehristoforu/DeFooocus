@@ -10,6 +10,8 @@ from domain.styles import load_styles, style_names
 from engine.client import EngineClient
 from engine.process import EngineProcess, build_launch_config
 from engine.workflows.catalog import TemplateCatalog
+from engine.workflows.semantics import classify_input
+from services.tools import load_online_links, remove_background
 from hardware import build_engine_args, detect_hardware, discover_hardware_settings, resolve_profile
 from paths import AppPaths
 from services.generation import GenerationService
@@ -85,6 +87,8 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
         input_mask_path,
         operation,
         denoise,
+        output_format,
+        make_grid,
         progress=gr.Progress(),
     ):
         if not prompt_value.strip():
@@ -157,7 +161,7 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
         if job.status != JobStatus.SUCCEEDED:
             yield f"Ошибка: {job.error or job.status.value}", []
             return
-        saved = service.save_outputs(job, resolved, client)
+        saved = service.save_outputs(job, resolved, client, output_format=output_format, make_grid=bool(make_grid))
         yield f"Готово: {len(saved)} файл(ов), seed {resolved.seed}", [str(path) for path in saved]
 
     with gr.Blocks(title="DeFooocus Remastered") as demo:
@@ -192,6 +196,7 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
                 with gr.Tab("Metadata"):
                     metadata_image = gr.Image(label="Image", type="filepath")
                     metadata_view = gr.JSON(label="Metadata")
+                    metadata_load = gr.Button("Load Parameters")
 
                     def read_meta(path):
                         from domain.metadata import read_image_metadata
@@ -202,6 +207,38 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
                         return {"prompt": meta.prompt, "negative_prompt": meta.negative_prompt, "params": meta.params}
 
                     metadata_image.change(read_meta, metadata_image, metadata_view)
+                with gr.Tab("Photopea"):
+                    gr.HTML(
+                        f'<iframe src="{runtime_photopea_url()}" width="100%" height="700" '
+                        'style="border:0;border-radius:8px"></iframe>'
+                    )
+                with gr.Tab("rembg"):
+                    rembg_input = gr.Image(label="Input Image", type="filepath")
+                    rembg_button = gr.Button("Remove Background")
+                    rembg_output = gr.Image(label="Result", type="filepath")
+                    rembg_status = gr.Markdown("")
+
+                    def run_rembg(path):
+                        if not path:
+                            return None, "Загрузите изображение."
+                        import tempfile
+
+                        target = Path(tempfile.gettempdir()) / "defooocus_rembg.png"
+                        try:
+                            result = remove_background(path, target)
+                            return result, "Готово."
+                        except Exception as exc:
+                            return None, f"Ошибка: {exc}"
+
+                    rembg_button.click(run_rembg, rembg_input, [rembg_output, rembg_status])
+                with gr.Tab("Online"):
+                    links = load_online_links(runtime.paths)
+                    for section, title in (("demos", "Demos"), ("tools", "Tools")):
+                        if links.get(section):
+                            lines = [f"- [{name}]({url})" for name, url in sorted(links[section].items())]
+                            gr.Markdown(f"### {title}\n" + "\n".join(lines))
+                        else:
+                            gr.Markdown(f"### {title}\nНет данных.")
             with gr.Column(scale=1):
                 with gr.Tab("Settings"):
                     preset_dropdown = gr.Dropdown(label="Preset", choices=presets, value=preset_name if preset_name in presets else "default")
@@ -216,11 +253,45 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
                     with gr.Row():
                         seed_box = gr.Number(label="Seed (-1 random)", value=-1, precision=0)
                         batch_box = gr.Number(label="Batch", value=1, precision=0, minimum=1)
+                    with gr.Row():
+                        output_format = gr.Radio(label="Format", choices=["png", "jpg", "webp"], value="png")
+                        make_grid = gr.Checkbox(label="Make Grid", value=False)
                 with gr.Tab("Styles"):
                     style_box = gr.CheckboxGroup(label="Styles", choices=styles, value=[name for name in preset.styles if name in styles])
                 with gr.Tab("Advanced"):
                     params_box = gr.Textbox(label="Template parameters (JSON)", value="{}", lines=6)
                     gr.Markdown("Параметры выбранного workflow; неизвестные шаблоны доступны полностью.")
+                    core_roles = {"prompt", "negative_prompt", "width", "height", "seed", "steps", "cfg", "denoise", "sampler", "scheduler", "model", "batch"}
+
+                    @gr.render(inputs=[template_dropdown])
+                    def render_template_form(template_name):
+                        if not template_name:
+                            gr.Markdown("Выберите Workflow, чтобы увидеть его дополнительные параметры.")
+                            return
+                        info = runtime.catalog.get(template_name)
+                        extra_inputs = [item for item in info.workflow.inputs if classify_input(item) not in core_roles]
+                        if not extra_inputs:
+                            gr.Markdown("Дополнительных параметров нет: используются поля выше.")
+                            return
+                        with gr.Column():
+                            components = []
+                            for item in extra_inputs:
+                                label = f"{item.label} ({item.name})" if item.label and item.label != item.name else item.name
+                                type_name = item.type.upper()
+                                default = item.default
+                                if type_name in ("INT", "FLOAT"):
+                                    components.append(gr.Number(label=label, value=default))
+                                elif type_name == "BOOLEAN":
+                                    components.append(gr.Checkbox(label=label, value=bool(default)))
+                                else:
+                                    components.append(gr.Textbox(label=label, value="" if default is None else str(default)))
+                            apply_button = gr.Button("Apply template parameters")
+
+                            def apply_params(*values):
+                                data = {item.name: value for item, value in zip(extra_inputs, values)}
+                                return json.dumps(data, ensure_ascii=False, indent=2)
+
+                            apply_button.click(apply_params, components, params_box)
                 with gr.Tab("System"):
                     doctor_button = gr.Button("Check system")
                     doctor_output = gr.Textbox(label="System", lines=8)
@@ -255,8 +326,48 @@ def build_ui(runtime: AppRuntime, *, preset_name: str = "default"):
             [
                 prompt, negative, template_dropdown, model_box, width_box, height_box, steps_box, cfg_box,
                 seed_box, batch_box, style_box, params_box, input_image, input_mask, operation, denoise_slider,
+                output_format, make_grid,
             ],
             [status, gallery],
         )
-        stop_button.click(lambda: runtime.client.interrupt() if runtime.client else None)
+        def load_parameters(path):
+            from domain.metadata import read_image_metadata
+
+            if not path:
+                return {role: gr.update() for role in ("p", "n", "styles", "model", "w", "h", "steps", "cfg", "seed")}
+            meta = read_image_metadata(path)
+            params = meta.params
+            updates = {
+                "p": meta.prompt or gr.update(),
+                "n": meta.negative_prompt or gr.update(),
+                "styles": [style for style in meta.styles if style in styles] or gr.update(),
+                "model": str(params.get("model") or params.get("base_model") or gr.update()),
+                "w": params.get("width", gr.update()),
+                "h": params.get("height", gr.update()),
+                "steps": params.get("steps", gr.update()),
+                "cfg": params.get("guidance_scale", params.get("cfg", gr.update())),
+                "seed": params.get("seed", gr.update()),
+            }
+            return tuple(updates[key] for key in ("p", "n", "styles", "model", "w", "h", "steps", "cfg", "seed"))
+
+        metadata_load.click(
+            load_parameters,
+            metadata_image,
+            [prompt, negative, style_box, model_box, width_box, height_box, steps_box, cfg_box, seed_box],
+        )
+
+        def stop_all():
+            if runtime.client is not None:
+                try:
+                    runtime.client.clear_queue()
+                finally:
+                    runtime.client.interrupt()
+
+        stop_button.click(stop_all)
     return demo
+
+
+def runtime_photopea_url() -> str:
+    from services.tools import PHOTOPEA_URL
+
+    return PHOTOPEA_URL

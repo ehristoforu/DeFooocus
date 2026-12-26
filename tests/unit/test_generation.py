@@ -139,3 +139,35 @@ def test_resolve_img2img_uploads_image(tmp_path):
     assert client.uploads == [str(image)]
     load = next(node for node in resolved.graph.values() if node["class_type"] == "LoadImage")
     assert load["inputs"]["image"] == "uploaded.png"
+
+
+def test_save_outputs_formats_and_grid(tmp_path):
+    from services.jobs import Job, JobService
+    from services.generation import GenerationService
+    from io import BytesIO
+    from PIL import Image
+
+    class MultiClient(FakeClient):
+        def get_history(self, prompt_id=None):
+            return {
+                "pid": {
+                    "outputs": {
+                        "9": {"images": [{"filename": "a.png"}, {"filename": "b.png"}]}
+                    },
+                    "status": {"status_str": "success", "completed": True, "messages": [["execution_success", {}]]},
+                }
+            }
+
+        def view_image(self, filename, subfolder="", folder_type="output"):
+            buffer = BytesIO()
+            Image.new("RGB", (4, 4), "red").save(buffer, format="PNG")
+            return buffer.getvalue()
+
+    paths = AppPaths(tmp_path)
+    client = MultiClient()
+    service = GenerationService(paths, JobService(client))
+    job, resolved = service.generate(GenerationRequest(prompt="cat", model="m.safetensors", seed=1))
+    saved = service.save_outputs(job, resolved, client, tmp_path / "out", output_format="jpg", make_grid=True)
+    assert any(path.suffix == ".jpg" for path in saved)
+    assert any(path.name.endswith("_grid.jpg") for path in saved)
+    assert all(path.exists() for path in saved)

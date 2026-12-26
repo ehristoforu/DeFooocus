@@ -148,13 +148,19 @@ class GenerationService:
         resolved: ResolvedGeneration,
         client,
         output_root: Path | None = None,
+        output_format: str = "png",
+        make_grid: bool = False,
     ) -> list[Path]:
         if job.status != JobStatus.SUCCEEDED:
             raise RuntimeError(f"Job did not succeed: {job.status.value} {job.error or ''}")
+        output_format = output_format.lower().lstrip(".")
+        if output_format not in ("png", "jpg", "jpeg", "webp"):
+            output_format = "png"
         root = output_root or (self.paths.outputs / time.strftime("%Y-%m-%d"))
         root.mkdir(parents=True, exist_ok=True)
         stem = time.strftime("%H%M%S") + f"_{resolved.seed}"
         saved: list[Path] = []
+        image_bytes_list: list[bytes] = []
         index = 0
         for node_output in job.outputs.values():
             for media_type in ("images", "gifs", "videos", "audio"):
@@ -163,12 +169,22 @@ class GenerationService:
                     if not filename:
                         continue
                     data = client.view_image(filename, item.get("subfolder", ""), item.get("type", "output"))
-                    target = root / f"{stem}_{index}{Path(filename).suffix}"
-                    if target.suffix.lower() == ".png" and resolved.metadata is not None:
-                        data = attach_png_metadata(data, resolved.metadata)
+                    suffix = Path(filename).suffix or ".png"
+                    if media_type == "images":
+                        data = _convert_image(data, output_format)
+                        suffix = ".jpg" if output_format == "jpeg" else f".{output_format}"
+                        image_bytes_list.append(data)
+                        if suffix == ".png" and resolved.metadata is not None:
+                            data = attach_png_metadata(data, resolved.metadata)
+                    target = root / f"{stem}_{index}{suffix}"
                     target.write_bytes(data)
                     index += 1
                     saved.append(target)
+        if make_grid and len(image_bytes_list) > 1:
+            grid_bytes = _make_grid(image_bytes_list, output_format)
+            grid_path = root / f"{stem}_grid{'.jpg' if output_format == 'jpeg' else '.' + output_format}"
+            grid_path.write_bytes(grid_bytes)
+            saved.append(grid_path)
         if resolved.metadata is not None:
             (root / f"{stem}.json").write_text(
                 json.dumps(resolved.params, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -176,12 +192,47 @@ class GenerationService:
         return saved
 
 
+def _convert_image(data: bytes, output_format: str) -> bytes:
+    from io import BytesIO
+    from PIL import Image
+
+    if output_format == "png":
+        return data
+    image = Image.open(BytesIO(data))
+    if output_format in ("jpg", "jpeg") and image.mode not in ("RGB", "L"):
+        image = image.convert("RGB")
+    output = BytesIO()
+    image.save(output, format="JPEG" if output_format in ("jpg", "jpeg") else "WEBP", quality=95)
+    return output.getvalue()
+
+
+def _make_grid(images: list[bytes], output_format: str) -> bytes:
+    from io import BytesIO
+    from PIL import Image
+
+    opened = [Image.open(BytesIO(data)).convert("RGB") for data in images]
+    width = sum(image.width for image in opened)
+    height = max(image.height for image in opened)
+    grid = Image.new("RGB", (width, height), "black")
+    offset = 0
+    for image in opened:
+        grid.paste(image, (offset, 0))
+        offset += image.width
+    output = BytesIO()
+    if output_format == "png":
+        grid.save(output, format="PNG")
+    elif output_format in ("jpg", "jpeg"):
+        grid.save(output, format="JPEG", quality=95)
+    else:
+        grid.save(output, format="WEBP", quality=95)
+    return output.getvalue()
+
+
 def _apply_template_overrides(graph: dict[str, dict], request: GenerationRequest, seed: int) -> None:
     for node in graph.values():
         inputs = node.get("inputs", {})
         for key in list(inputs):
-            lowered = key.lower()
-            if lowered in ("seed", "noise_seed"):
+            if key.lower() in ("seed", "noise_seed"):
                 inputs[key] = seed
         if request.steps != 25 and "steps" in inputs:
             inputs["steps"] = request.steps
