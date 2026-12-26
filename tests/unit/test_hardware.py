@@ -8,7 +8,7 @@ from hardware import (
     Device,
     Hardware,
     MemoryProfile,
-    build_comfy_args,
+    build_engine_args,
     load_hardware_settings,
     resolve_profile,
 )
@@ -61,24 +61,24 @@ def test_cpu_profile_forces_cpu():
     ],
 )
 def test_profile_flags(profile, flag):
-    args = build_comfy_args(profile, make_hardware(32.0), preview_method="none")
+    args = build_engine_args(profile, make_hardware(32.0), preview_method="none")
     assert flag in args
 
 
 def test_normal_profile_has_no_memory_flag():
-    args = build_comfy_args(MemoryProfile.NORMAL, make_hardware(32.0), preview_method="none")
+    args = build_engine_args(MemoryProfile.NORMAL, make_hardware(32.0), preview_method="none")
     assert args == []
 
 
 def test_low_ram_adds_cache_flags():
-    args = build_comfy_args(MemoryProfile.NORMAL, make_hardware(12.0, ram=8.0), preview_method="auto")
+    args = build_engine_args(MemoryProfile.NORMAL, make_hardware(12.0, ram=8.0), preview_method="auto")
     assert "--cache-none" in args
     assert "--disable-smart-memory" in args
     assert args[args.index("--preview-method") + 1] == "auto"
 
 
 def test_reserve_vram_and_extra_args():
-    args = build_comfy_args(
+    args = build_engine_args(
         MemoryProfile.LOW_VRAM,
         make_hardware(6.0, ram=32.0),
         reserve_vram_gb=1.5,

@@ -5,8 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from engine.comfy.client import ComfyClient, ComfyError
-from engine.comfy.events import (
+from engine.client import EngineClient, EngineError
+from engine.events import (
     ExecutingEvent,
     PreviewImageEvent,
     ProgressEvent,
@@ -14,7 +14,7 @@ from engine.comfy.events import (
 )
 
 
-class FakeComfyHandler(BaseHTTPRequestHandler):
+class FakeEngineHandler(BaseHTTPRequestHandler):
     received = []
 
     def log_message(self, format, *args):
@@ -66,12 +66,12 @@ class FakeComfyHandler(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def client():
-    FakeComfyHandler.received = []
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeComfyHandler)
+    FakeEngineHandler.received = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeEngineHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield ComfyClient("127.0.0.1", server.server_port)
+        yield EngineClient("127.0.0.1", server.server_port)
     finally:
         server.shutdown()
         server.server_close()
@@ -88,7 +88,7 @@ def test_basic_get_requests(client):
 def test_post_prompt(client):
     prompt_id = client.post_prompt({"1": {"class_type": "KSampler", "inputs": {}}}, extra_data={"x": 1})
     assert prompt_id == "pid"
-    path, headers, raw = FakeComfyHandler.received[-1]
+    path, headers, raw = FakeEngineHandler.received[-1]
     assert path == "/prompt"
     payload = json.loads(raw)
     assert payload["client_id"] == client.client_id
@@ -96,9 +96,9 @@ def test_post_prompt(client):
 
 
 def test_post_prompt_errors(client):
-    with pytest.raises(ComfyError):
+    with pytest.raises(EngineError):
         client.post_prompt({"bad": True})
-    with pytest.raises(ComfyError, match="node errors"):
+    with pytest.raises(EngineError, match="node errors"):
         client.post_prompt({"nodes_bad": True})
 
 
@@ -107,7 +107,7 @@ def test_upload_image_is_multipart(client, tmp_path):
     image.write_bytes(b"IMAGEDATA")
     result = client.upload_image(image)
     assert result["name"] == "uploaded.png"
-    path, headers, raw = FakeComfyHandler.received[-1]
+    path, headers, raw = FakeEngineHandler.received[-1]
     assert path == "/upload/image"
     assert "multipart/form-data" in headers["Content-Type"]
     assert b'name="image"; filename="photo.png"' in raw
@@ -119,7 +119,7 @@ def test_queue_helpers(client):
     client.interrupt()
     client.clear_queue()
     client.free()
-    paths = [path for path, _, _ in FakeComfyHandler.received]
+    paths = [path for path, _, _ in FakeEngineHandler.received]
     assert "/interrupt" in paths
     assert "/free" in paths
 

@@ -10,12 +10,12 @@ import time
 from pathlib import Path
 
 from paths import AppPaths
-from .client import ComfyClient, ComfyError
+from .client import EngineClient, EngineError
 
 
 @dataclass(frozen=True)
-class ComfyLaunchConfig:
-    comfy_dir: Path
+class EngineLaunchConfig:
+    engine_dir: Path
     python: str
     host: str
     port: int
@@ -53,29 +53,29 @@ def build_launch_config(
     port: int | None = None,
     python: str | None = None,
     log_file: Path | None = None,
-) -> ComfyLaunchConfig:
+) -> EngineLaunchConfig:
     paths.ensure_runtime()
-    extra_config = write_extra_model_paths(paths, paths.comfy_runtime / "extra_model_paths.yaml")
-    return ComfyLaunchConfig(
-        comfy_dir=paths.comfy_dir,
+    extra_config = write_extra_model_paths(paths, paths.engine_runtime / "extra_model_paths.yaml")
+    return EngineLaunchConfig(
+        engine_dir=paths.engine_dir,
         python=python or sys.executable,
         host=host,
         port=port if port is not None else find_free_port(host),
-        base_dir=paths.comfy_runtime,
+        base_dir=paths.engine_runtime,
         extra_model_paths=extra_config,
-        output_dir=paths.comfy_runtime / "output",
-        input_dir=paths.comfy_runtime / "input",
-        temp_dir=paths.comfy_runtime / "temp",
-        user_dir=paths.comfy_runtime / "user",
+        output_dir=paths.engine_runtime / "output",
+        input_dir=paths.engine_runtime / "input",
+        temp_dir=paths.engine_runtime / "temp",
+        user_dir=paths.engine_runtime / "user",
         engine_args=tuple(engine_args or ()),
         log_file=log_file,
     )
 
 
-def build_command(config: ComfyLaunchConfig) -> list[str]:
+def build_command(config: EngineLaunchConfig) -> list[str]:
     return [
         config.python,
-        str(config.comfy_dir / "main.py"),
+        str(config.engine_dir / "main.py"),
         "--listen",
         config.host,
         "--port",
@@ -97,10 +97,10 @@ def build_command(config: ComfyLaunchConfig) -> list[str]:
     ]
 
 
-class ComfyProcess:
-    def __init__(self, config: ComfyLaunchConfig):
+class EngineProcess:
+    def __init__(self, config: EngineLaunchConfig):
         self.config = config
-        self.client = ComfyClient(config.host, config.port)
+        self.client = EngineClient(config.host, config.port)
         self.process: subprocess.Popen | None = None
         self._log_handle = None
 
@@ -108,13 +108,13 @@ class ComfyProcess:
     def running(self) -> bool:
         return self.process is not None and self.process.poll() is None
 
-    def start(self) -> ComfyClient:
+    def start(self) -> EngineClient:
         if self.running:
             return self.client
-        main_script = self.config.comfy_dir / "main.py"
+        main_script = self.config.engine_dir / "main.py"
         if not main_script.exists():
-            raise ComfyError(
-                f"ComfyUI not found at {self.config.comfy_dir}. Run: git submodule update --init"
+            raise EngineError(
+                f"engine not found at {self.config.engine_dir}. Run: git submodule update --init"
             )
         if self.config.log_file is not None:
             self.config.log_file.parent.mkdir(parents=True, exist_ok=True)
@@ -127,13 +127,13 @@ class ComfyProcess:
         try:
             self.process = subprocess.Popen(
                 build_command(self.config),
-                cwd=str(self.config.comfy_dir),
+                cwd=str(self.config.engine_dir),
                 stdout=stdout_target,
                 stderr=stderr_target,
                 env={**os.environ, "PYTHONUNBUFFERED": "1"},
             )
         except OSError as exc:
-            raise ComfyError(f"Failed to start ComfyUI: {exc}") from exc
+            raise EngineError(f"Failed to start engine: {exc}") from exc
         return self.client
 
     def wait_ready(self, timeout: float = 60.0) -> dict:
@@ -142,13 +142,13 @@ class ComfyProcess:
         while time.monotonic() < deadline:
             if self.process is not None and self.process.poll() is not None:
                 code = self.process.returncode
-                raise ComfyError(f"ComfyUI exited during startup with code {code}")
+                raise EngineError(f"engine exited during startup with code {code}")
             try:
                 return self.client.get_system_stats()
-            except ComfyError as exc:
+            except EngineError as exc:
                 last_error = exc
                 time.sleep(0.25)
-        raise ComfyError(f"ComfyUI did not become ready within {timeout:g}s: {last_error}")
+        raise EngineError(f"engine did not become ready within {timeout:g}s: {last_error}")
 
     def stop(self, timeout: float = 10.0) -> None:
         if self.process is not None and self.process.poll() is None:

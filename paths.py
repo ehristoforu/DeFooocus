@@ -6,8 +6,8 @@ class AppPaths:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
         self.runtime = self.root / "runtime"
-        self.comfy_dir = self.root / "vendor" / "ComfyUI"
-        self.comfy_runtime = self.runtime / "comfyui"
+        self.engine_dir = self.root / "vendor" / "ComfyUI"
+        self.engine_runtime = self.runtime / "engine"
         self.models = self.root / "models"
         self.outputs = self.root / "outputs"
         self.presets = self.root / "presets"
@@ -28,12 +28,12 @@ class AppPaths:
     def ensure_runtime(self) -> None:
         for path in (
             self.runtime,
-            self.comfy_runtime,
-            self.comfy_runtime / "input",
-            self.comfy_runtime / "output",
-            self.comfy_runtime / "temp",
-            self.comfy_runtime / "user",
-            self.comfy_runtime / "custom_nodes",
+            self.engine_runtime,
+            self.engine_runtime / "input",
+            self.engine_runtime / "output",
+            self.engine_runtime / "temp",
+            self.engine_runtime / "user",
+            self.engine_runtime / "custom_nodes",
             self.outputs,
         ):
             path.mkdir(parents=True, exist_ok=True)

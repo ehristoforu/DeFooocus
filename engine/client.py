@@ -7,17 +7,17 @@ from typing import Any
 from urllib import error, parse, request
 import uuid
 
-from .events import ComfyEvent, parse_message
+from .events import EngineEvent, parse_message
 
 
-class ComfyError(RuntimeError):
+class EngineError(RuntimeError):
     def __init__(self, message: str, status: int | None = None, body: str = ""):
         super().__init__(message)
         self.status = status
         self.body = body
 
 
-class ComfyClient:
+class EngineClient:
     def __init__(self, host: str = "127.0.0.1", port: int = 8188, timeout: float = 30.0):
         self.host = host
         self.port = port
@@ -54,13 +54,13 @@ class ComfyClient:
                 return response.read()
         except error.HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="replace")
-            raise ComfyError(
-                f"ComfyUI {method.upper()} {path} failed: {exc.code} {error_body}",
+            raise EngineError(
+                f"engine {method.upper()} {path} failed: {exc.code} {error_body}",
                 status=exc.code,
                 body=error_body,
             ) from exc
         except error.URLError as exc:
-            raise ComfyError(f"ComfyUI request failed: {exc.reason}") from exc
+            raise EngineError(f"engine request failed: {exc.reason}") from exc
 
     def _json(self, method: str, path: str, **kwargs) -> Any:
         raw = self._request(method, path, **kwargs)
@@ -69,7 +69,7 @@ class ComfyClient:
         try:
             return json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ComfyError(f"ComfyUI returned invalid JSON for {path}") from exc
+            raise EngineError(f"engine returned invalid JSON for {path}") from exc
 
     def get_system_stats(self) -> dict:
         return self._json("GET", "/system_stats")
@@ -108,10 +108,10 @@ class ComfyClient:
             payload["front"] = True
         response = self._json("POST", "/prompt", payload=payload)
         if not isinstance(response, dict) or "prompt_id" not in response:
-            raise ComfyError(f"ComfyUI rejected prompt: {response}")
+            raise EngineError(f"engine rejected prompt: {response}")
         node_errors = response.get("node_errors")
         if node_errors:
-            raise ComfyError(f"ComfyUI node errors: {node_errors}", body=json.dumps(node_errors))
+            raise EngineError(f"engine node errors: {node_errors}", body=json.dumps(node_errors))
         return str(response["prompt_id"])
 
     def interrupt(self) -> None:
@@ -183,7 +183,7 @@ class ComfyClient:
         while time.monotonic() < deadline:
             try:
                 return self.get_system_stats()
-            except ComfyError as exc:
+            except EngineError as exc:
                 last_error = exc
                 time.sleep(0.25)
-        raise ComfyError(f"ComfyUI did not become ready within {timeout:g}s: {last_error}")
+        raise EngineError(f"engine did not become ready within {timeout:g}s: {last_error}")

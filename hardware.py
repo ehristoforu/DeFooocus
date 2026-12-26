@@ -87,7 +87,7 @@ PROFILE_FLAGS = {
 }
 
 
-def build_comfy_args(
+def build_engine_args(
     profile: MemoryProfile,
     hardware: Hardware,
     *,

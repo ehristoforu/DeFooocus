@@ -86,7 +86,7 @@ class UnknownEvent:
     data: Any
 
 
-ComfyEvent = (
+EngineEvent = (
     PreviewImageEvent
     | ExecutionStartEvent
     | ExecutionCachedEvent
@@ -111,7 +111,7 @@ def _parse_preview_type(type_number: int) -> str:
     return "image/png" if type_number == 2 else "image/jpeg"
 
 
-def _parse_binary(message: bytes) -> ComfyEvent:
+def _parse_binary(message: bytes) -> EngineEvent:
     if len(message) < 4:
         return UnknownEvent("binary", message)
     event_type = struct.unpack(">I", message[:4])[0]
@@ -141,7 +141,7 @@ def _parse_binary(message: bytes) -> ComfyEvent:
     return UnknownEvent(f"binary:{event_type}", payload)
 
 
-def _parse_text(message: dict) -> ComfyEvent:
+def _parse_text(message: dict) -> EngineEvent:
     event_type = message.get("type", "")
     data = message.get("data") or {}
     if not isinstance(data, dict):
@@ -181,7 +181,7 @@ def _parse_text(message: dict) -> ComfyEvent:
     return UnknownEvent(event_type, data)
 
 
-def parse_message(message: str | bytes) -> ComfyEvent:
+def parse_message(message: str | bytes) -> EngineEvent:
     if isinstance(message, (bytes, bytearray)):
         return _parse_binary(bytes(message))
     try:
