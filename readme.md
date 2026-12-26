@@ -12,16 +12,20 @@
 
 ## Текущее состояние
 
-Этап 1: фундамент движка.
-
 - `vendor/ComfyUI` — git submodule движка на коммите `42fcf290e59d10fc02f0ffeda9a2be8232402b88` (v0.50.0).
-- `hardware.py` — детект железа и выбор профиля памяти; флаги движка.
-- `engine/` — процесс движка, HTTP/WebSocket клиент, события и blueprints.
-- `paths.py`, `cli.py`, `version.py` — конфигурация путей и CLI.
+- `hardware.py` — детект железа и выбор профиля памяти.
+- `engine/` — процесс движка, HTTP/WebSocket клиент, события, компилятор blueprints, каталог и generic-графы.
+- `domain/` — запросы, пресеты, стили, wildcards, метаданные.
+- `services/` — очередь задач и сервис генерации.
+- `ui/app.py` — Gradio 5 интерфейс с генерацией, стилями, пресетами и галереей.
 
 ```bash
 python cli.py doctor
+python cli.py templates --media video
 python cli.py engine-args --profile low-vram
+python cli.py engine-check
+python cli.py generate --prompt "a cat" --model model.safetensors
+python cli.py run
 python -m pytest tests/unit -q
 ```
 
