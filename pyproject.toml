@@ -1,0 +1,9 @@
+[project]
+name = "defooocus"
+version = "1.0.0.dev0"
+requires-python = ">=3.10"
+description = "DeFooocus Remastered"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
